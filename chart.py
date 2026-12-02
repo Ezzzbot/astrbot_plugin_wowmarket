@@ -160,7 +160,8 @@ def make_trend_chart(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d%H", time.localtime(now))
-    target = out_dir / f"{item_id}-{len(known)}-{stamp}.png"
+    # 带个版本前缀：画法或字体改了，旧缓存自然失效，不会继续发老图
+    target = out_dir / f"c2-{item_id}-{len(known)}-{stamp}.png"
     if target.exists() and target.stat().st_size > 0:
         return target
 
