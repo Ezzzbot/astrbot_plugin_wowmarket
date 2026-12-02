@@ -285,6 +285,7 @@ def render_quote(
     trend: dict | None,
     *,
     chart: str | None = None,
+    has_image: bool = False,
     scanned_at: Any = None,
     stale: bool = False,
     offline: bool = False,
@@ -303,7 +304,13 @@ def render_quote(
     lines.append(f"在售      {quote['quantity']:,} 件 · {quote['auctions']:,} 单")
     lines.append(f"挂单总额  {fmt_money(quote['market_value'])}")
 
-    if chart and trend:
+    if has_image and trend:
+        # 折线已经画在图里，文字只留统计值，别重复占屏
+        lines.append(
+            f"24h       低 {fmt_money(trend['min'])} ｜ 高 {fmt_money(trend['max'])}"
+            f" ｜ 均 {fmt_money(trend['avg'])} ｜ {trend['change']:+.1f}%"
+        )
+    elif chart and trend:
         lines.append(f"24h       {chart}")
         lines.append(
             f"          低 {fmt_money(trend['min'])} ｜ 高 {fmt_money(trend['max'])}"

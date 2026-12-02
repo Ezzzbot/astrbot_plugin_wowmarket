@@ -26,6 +26,12 @@ except ImportError:  # 兼容旧版
     AstrBotConfig = dict  # type: ignore
 
 try:
+    from astrbot.api.message_components import Image, Plain
+except ImportError:  # 离线自检 / 老版本没有这个模块
+    Image = Plain = None  # type: ignore
+
+try:
+    from .chart import make_trend_chart
     from .guguah_api import ApiError, GuGuClient
     from .item_index import ItemIndex
     from .market_data import (
@@ -40,6 +46,7 @@ try:
         trend_of,
     )
 except ImportError:  # 插件被当普通模块加载时
+    from chart import make_trend_chart
     from guguah_api import ApiError, GuGuClient
     from item_index import ItemIndex
     from market_data import (
@@ -61,6 +68,7 @@ PLUGIN_DIR = Path(__file__).resolve().parent
 PER_MINUTE = 10                              # 官方上限 12 次/分钟，留余量
 CONCURRENCY = 2                              # 官方上限 2 路
 CACHE_DIR = "cache"
+CHART_DIR = "charts"                         # 折线图落在 cache/charts，240 张自动清
 ITEM_DB = "items.csv"                        # 用户自己补录 / 纠正，可不存在
 ITEM_DB_DEFAULT = "items_default.csv"        # 随插件分发的全量名表，2.2 万条
 COOLDOWN_SECONDS = 3                         # 同一用户查价冷却
@@ -112,7 +120,7 @@ def _arg_after(text: str, words: tuple[str, ...]) -> str:
     return text.strip()
 
 
-@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.1")
+@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.2")
 class WowMarketPlugin(Star):
     def __init__(self, context: Context, config=None):
         super().__init__(context)
@@ -288,6 +296,17 @@ class WowMarketPlugin(Star):
             lines.append(f"· {name}（{item_id}）")
         return "\n".join(lines)
 
+    @staticmethod
+    def _reply(event: AstrMessageEvent, text: str, image_path: Path | None):
+        """文字加折线图；图片发不出去就退回纯文字，别让一条查询报错。"""
+        if not image_path or Image is None or Plain is None:
+            return event.plain_result(text)
+        try:
+            return event.chain_result([Plain(text), Image.fromFileSystem(str(image_path))])
+        except Exception:
+            logger.debug("折线图发送失败，退回纯文字", exc_info=True)
+            return event.plain_result(text)
+
     async def _status_text(self) -> str:
         lines = ["运行状态 · 魔兽行情"]
         lines.append(f"密钥      {'已配置' if self.client.api_key else '未配置'}")
@@ -380,22 +399,38 @@ class WowMarketPlugin(Star):
                 self._kick_series(market_id)  # 后台补，不阻塞这条回复
             series = series_map.get(item_id) if series_map else None
             trend = trend_of(series, quote["unit_price"]) if series else None
-            chart = sparkline(series) if trend else None
+            ascii_chart = sparkline(series) if trend else None
 
-            yield event.plain_result(
-                render_quote(
-                    name,
-                    item_id,
-                    quote,
-                    title,
-                    trend,
-                    chart=chart,
-                    scanned_at=view["meta"].get("scanned_at"),
-                    stale=stale,
-                    offline=offline,
-                    no_history=no_history,
-                )
+            # 先试着画图，画不出来（没 Pillow / 没中文字体）就用文字折线兜底
+            image_path = None
+            if trend:
+                try:
+                    image_path = await asyncio.to_thread(
+                        make_trend_chart,
+                        series,
+                        name=name,
+                        item_id=item_id,
+                        market_label=title,
+                        out_dir=PLUGIN_DIR / CACHE_DIR / CHART_DIR,
+                    )
+                except Exception:
+                    logger.debug("折线图渲染失败，回退文字折线", exc_info=True)
+                    image_path = None
+
+            text = render_quote(
+                name,
+                item_id,
+                quote,
+                title,
+                trend,
+                chart=None if image_path else ascii_chart,
+                has_image=bool(image_path),
+                scanned_at=view["meta"].get("scanned_at"),
+                stale=stale,
+                offline=offline,
+                no_history=no_history,
             )
+            yield self._reply(event, text, image_path)
         except ApiError as exc:
             yield event.plain_result(exc.friendly())
         except Exception as exc:  # 兜底，别让一条查询把插件打挂

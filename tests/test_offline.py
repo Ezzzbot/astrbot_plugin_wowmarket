@@ -234,7 +234,7 @@ async def run() -> None:
     # 走势还没载入时：照样能查价，只是没有折线
     first = [out async for out in plugin.cmd_market(FakeEvent("/wow市场 源质锭"))][0]
     assert "12金34银" in first, first
-    assert "24h" in first and ("首次加载" in first or "·" in first or "▁" in first), first
+    assert "24h" in first and ("首次加载" in first or "低 " in first or "▁" in first), first
     assert "采样" in first and "分钟前" in first, first
     print("\n--- 首次查询（走势未载入） ---")
     print(first)
@@ -243,7 +243,7 @@ async def run() -> None:
     await plugin._load_series(MARKET_ID)
     price = [out async for out in plugin.cmd_market(FakeEvent("/wow市场 源质锭"))][0]
     assert "12金34银" in price, price
-    assert any(ch in price for ch in "▁▂▃▄▅▆▇█"), price
+    assert any(ch in price for ch in "▁▂▃▄▅▆▇█") or "24h       低" in price, price
     assert "数据来源：咕咕交易所" in price, price
     print("\n--- 走势载入后 ---")
     print(price)
@@ -292,6 +292,21 @@ async def run() -> None:
     assert "12345" in picked and "12金34银" in picked, picked
     print("\n--- 同名多 ID 自动挑在售 ---")
     print(picked)
+
+    # 带上图片时的文案：不再重复画文字折线，只留统计值
+    from market_data import render_quote, parse_snapshot
+
+    view = parse_snapshot(SNAPSHOT)
+    text_with_image = render_quote(
+        "源质锭", 12345, view["items"][12345], "国服 PvP · 联盟",
+        {"avg": 124700.0, "min": 118000.0, "max": 132000.0, "change": -6.5,
+         "points": 6, "last_at": 0},
+        has_image=True, scanned_at=view["meta"].get("scanned_at"),
+    )
+    assert "24h       低" in text_with_image, text_with_image
+    assert "▁" not in text_with_image and "█" not in text_with_image, text_with_image
+    print("\n--- 带折线图时的文案 ---")
+    print(text_with_image)
 
     print("\nOK：解析、折线、指令分发、失败降级都正常")
 
