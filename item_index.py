@@ -17,12 +17,17 @@ from __future__ import annotations
 
 import csv
 import json
-import logging
 import re
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger("astrbot.wowmarket")
+try:
+    # 用 AstrBot 的 logger，避免记录缺少 plugin_tag 导致格式化异常
+    from astrbot.api import logger
+except ImportError:  # 离线自检时没有 astrbot
+    import logging
+
+    logger = logging.getLogger("wowmarket")
 
 _PUNCT = re.compile(r"[\s\-_·,，.。:：;；()（）\[\]【】'\"“”‘’/\\|]+")
 
@@ -88,10 +93,11 @@ class ItemIndex:
                 self._by_name[norm] = item_id
 
         self._load_aliases()
+        # 插件构造阶段不打 INFO：此时 AstrBot 的日志上下文可能还没就绪
         if self.names:
-            logger.info("物品索引载入 %d 条（%s）", len(self.names), self.path.name)
+            logger.debug("物品索引载入 %d 条（%s）", len(self.names), self.path.name)
         else:
-            logger.warning("没有可用物品索引：%s 不存在或为空，只能按 ID 查价", self.path)
+            logger.debug("没有可用物品索引：%s 不存在或为空，只能按 ID 查价", self.path)
         return len(self.names)
 
     def _read_items(self) -> list[tuple[Any, Any]]:

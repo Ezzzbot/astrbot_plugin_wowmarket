@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import re
 import time
 from collections import deque
@@ -28,7 +27,14 @@ from urllib.parse import quote
 
 import aiohttp
 
-logger = logging.getLogger("astrbot.wowmarket")
+try:
+    # 必须用 AstrBot 自己的 logger：它的 plugin_tag 过滤器只挂在自家 logger 上，
+    # 自建 logging.getLogger(...) 会让记录缺少 plugin_tag，格式化直接抛异常。
+    from astrbot.api import logger
+except ImportError:  # 离线自检时没有 astrbot
+    import logging
+
+    logger = logging.getLogger("wowmarket")
 
 BASE_URL = "https://www.guguah.com/open/v1"
 
@@ -190,7 +196,7 @@ class GuGuClient:
         if isinstance(cached.get("payload"), dict):
             self._markets = cached["payload"]
             self._markets_etag = cached.get("etag")
-            logger.info("已载入本地市场清单缓存")
+            logger.debug("已载入本地市场清单缓存")
 
     # ---------- HTTP ----------
 
