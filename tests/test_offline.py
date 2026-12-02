@@ -228,8 +228,8 @@ async def run() -> None:
     main.COOLDOWN_SECONDS = 0
     plugin = main.WowMarketPlugin(Context(), {"api_key": "test-key"})
     plugin.client = FakeClient()
-    plugin.items.names = {12345: "源质锭", 25: "破烂的皮甲"}
-    plugin.items._by_name = {"源质锭": 12345, "破烂的皮甲": 25}
+    plugin.items.names = {12345: "源质锭", 25: "破烂的皮甲", 13510: "泰坦合剂"}
+    plugin.items._by_name = {"源质锭": [12345], "破烂的皮甲": [25], "泰坦合剂": [13510]}
 
     # 走势还没载入时：照样能查价，只是没有折线
     first = [out async for out in plugin.cmd_market(FakeEvent("/wow市场 源质锭"))][0]
@@ -284,6 +284,14 @@ async def run() -> None:
     assert "本地缓存" in fallback, fallback
     print("\n--- 快照更新失败 ---")
     print(fallback)
+
+    # 同名不同 ID：应当自动挑当前市场真在售的那个，而不是让用户选
+    plugin.items.names[99999] = "源质锭"
+    plugin.items._by_name["源质锭"] = [99999, 12345]
+    picked = [out async for out in plugin.cmd_market(FakeEvent("/wow市场 源质锭"))][0]
+    assert "12345" in picked and "12金34银" in picked, picked
+    print("\n--- 同名多 ID 自动挑在售 ---")
+    print(picked)
 
     print("\nOK：解析、折线、指令分发、失败降级都正常")
 

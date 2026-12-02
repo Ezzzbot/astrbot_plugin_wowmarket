@@ -61,7 +61,8 @@ PLUGIN_DIR = Path(__file__).resolve().parent
 PER_MINUTE = 10                              # 官方上限 12 次/分钟，留余量
 CONCURRENCY = 2                              # 官方上限 2 路
 CACHE_DIR = "cache"
-ITEM_DB = "items.json"
+ITEM_DB = "items.csv"                        # 用户自己补录 / 纠正，可不存在
+ITEM_DB_DEFAULT = "items_default.csv"        # 随插件分发的全量名表，2.2 万条
 COOLDOWN_SECONDS = 3                         # 同一用户查价冷却
 WARMUP = True                                # 后台预热，群友查询时零请求
 WARMUP_INTERVAL = 300                        # 官方建议 5 分钟查一次清单
@@ -111,7 +112,7 @@ def _arg_after(text: str, words: tuple[str, ...]) -> str:
     return text.strip()
 
 
-@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.0")
+@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.1")
 class WowMarketPlugin(Star):
     def __init__(self, context: Context, config=None):
         super().__init__(context)
@@ -123,7 +124,10 @@ class WowMarketPlugin(Star):
             concurrency=CONCURRENCY,
             daily_budget_bytes=DAILY_BUDGET_BYTES,
         )
-        self.items = ItemIndex(PLUGIN_DIR / ITEM_DB)
+        self.items = ItemIndex(
+            PLUGIN_DIR / ITEM_DB,
+            default_path=PLUGIN_DIR / ITEM_DB_DEFAULT,
+        )
         self._last_call: dict[str, float] = {}
         self._views: dict[tuple, dict] = {}
         self._last_view: dict[str, dict] = {}
@@ -266,14 +270,15 @@ class WowMarketPlugin(Star):
     async def _resolve_or_text(self, query: str) -> tuple[list[tuple[int, str, str]], str | None]:
         if not query:
             return [], "用法：/wow市场 源质锭，或者 /wow市场 12345"
+        self.items.maybe_reload()
         hits = self.items.resolve(query)
         if hits:
             return hits, None
         text = (
             f"没找到「{query}」。\n"
-            "· 试试物品全名，例如 /wow市场 源质锭\n"
-            "· 或者直接给物品 ID，例如 /wow市场 12345\n"
-            "· 名字库还没建好的话，把 items.json / items.csv 放进插件目录，下次查询会自动载入"
+            "· 名字要对得上游戏里的全名，例如 /wow市场 泰坦合剂\n"
+            "· 只记得一部分也行，例如 /wow市场 泰坦\n"
+            "· 或者直接给物品 ID，例如 /wow市场 13510"
         )
         return [], text
 
@@ -350,13 +355,19 @@ class WowMarketPlugin(Star):
         if problem:
             yield event.plain_result(problem)
             return
-        if len(hits) > 1:
-            yield event.plain_result(self._ambiguous_text(arg, hits))
-            return
 
         item_id, name, _ = hits[0]
         try:
             title, view, stale, market, offline = await self._market_view()
+            # 同名不同 ID 很常见：优先选当前市场真的在售的那一个，选不出再问用户
+            if len(hits) > 1:
+                live = [h for h in hits if h[0] in view["items"]]
+                if len(live) == 1:
+                    item_id, name = live[0][0], live[0][1]
+                else:
+                    yield event.plain_result(self._ambiguous_text(arg, live or hits))
+                    return
+
             quote = view["items"].get(item_id)
             if not quote:
                 yield event.plain_result(f"【{name}】在 {title} 当前没有挂单。")

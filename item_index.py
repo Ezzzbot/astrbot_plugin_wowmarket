@@ -1,7 +1,9 @@
 """物品名 → item_id 的本地索引。
 
-开放 API 只给 item_id，不给物品名，所以名字必须自己维护一份。
-支持三种文件（放在插件目录下，文件名在配置 item_db_path 指定）：
+开放 API 只给 item_id，不给物品名，所以名字要自己带一份。
+
+内置表 items_default.csv 随插件分发（《无限》客户端数据导出的 ID 与中文名），
+用户在插件目录放的 items.json / items.csv 会覆盖同名 ID，方便自己补录或纠正。
 
   items.json   {"12345": "源质锭"}                     或
                [{"id": 12345, "name": "源质锭"}, ...]  或
@@ -9,8 +11,8 @@
   items.csv    12345,源质锭         （也接受 \t 分隔、带表头）
   aliases.json {"源质锭": ["源质", "源质矿"]}  —— 别名，可选
 
-命名来源建议用客户端数据导出（Item 表的 ID 与中文名），
-或逐个手工补录你群里最常问的那几十种材料。
+同名不同 ID 的情况很常见（不同版本的同名装备、任务奖励戒指等），
+所以名字索引保留全部候选，由调用方结合当前快照挑在售的那一个。
 """
 
 from __future__ import annotations
@@ -47,26 +49,38 @@ def normalize(name: str) -> str:
 
 
 class ItemIndex:
-    def __init__(self, path: Path, alias_path: Path | None = None):
+    def __init__(
+        self,
+        path: Path,
+        alias_path: Path | None = None,
+        default_path: Path | None = None,
+    ):
         self.path = Path(path)
         self.alias_path = Path(alias_path) if alias_path else self.path.with_name("aliases.json")
+        self.default_path = Path(default_path) if default_path else self.path.with_name("items_default.csv")
         self.names: dict[int, str] = {}
-        self._by_name: dict[str, int] = {}
+        self._by_name: dict[str, list[int]] = {}
         self._aliases: dict[str, str] = {}
-        self._mtime: float = 0.0
+        self._mtime: tuple[float, float] = (0.0, 0.0)
         self.load()
 
-    def _stat_mtime(self) -> float:
+    # ---------- 文件状态 ----------
+
+    @staticmethod
+    def _mtime_of(path: Path) -> float:
         try:
-            return self.path.stat().st_mtime
+            return path.stat().st_mtime
         except OSError:
             return 0.0
 
+    def _stat_mtime(self) -> tuple[float, float]:
+        return (self._mtime_of(self.default_path), self._mtime_of(self.path))
+
     def maybe_reload(self) -> bool:
-        """文件被改过就自动重载，省掉一个「导入」指令。"""
+        """任一文件被改过就自动重载，省掉一个「导入」指令。"""
         mtime = self._stat_mtime()
-        if mtime and mtime != self._mtime:
-            logger.info("检测到 %s 变更，重新载入物品索引", self.path.name)
+        if mtime != self._mtime and any(mtime):
+            logger.debug("检测到物品索引文件变更，重新载入")
             self.load()
             return True
         return False
@@ -75,41 +89,45 @@ class ItemIndex:
 
     def load(self) -> int:
         self.names.clear()
-        self._by_name.clear()
         self._mtime = self._stat_mtime()
 
-        raw = self._read_items()
-        for key, name in raw:
-            try:
-                item_id = int(key)
-            except (TypeError, ValueError):
-                continue
-            name = str(name or "").strip()
-            if not name:
-                continue
-            self.names[item_id] = name
+        # 先内置表，再用户表：同 ID 以用户为准
+        for source in (self.default_path, self.path):
+            if source == self.path and source == self.default_path:
+                continue  # 用户直接改内置表的情况，别读两遍
+            for key, name in self._read_items(source):
+                try:
+                    item_id = int(key)
+                except (TypeError, ValueError):
+                    continue
+                name = str(name or "").strip()
+                if name:
+                    self.names[item_id] = name
+
+        self._by_name = {}
+        for item_id, name in self.names.items():
             norm = normalize(name)
-            if norm and norm not in self._by_name:
-                self._by_name[norm] = item_id
+            if norm:
+                self._by_name.setdefault(norm, []).append(item_id)
 
         self._load_aliases()
         # 插件构造阶段不打 INFO：此时 AstrBot 的日志上下文可能还没就绪
         if self.names:
-            logger.debug("物品索引载入 %d 条（%s）", len(self.names), self.path.name)
+            logger.debug("物品索引载入 %d 条（%s）", len(self.names), self.default_path.name)
         else:
-            logger.debug("没有可用物品索引：%s 不存在或为空，只能按 ID 查价", self.path)
+            logger.debug("没有可用物品索引，只能按 ID 查价")
         return len(self.names)
 
-    def _read_items(self) -> list[tuple[Any, Any]]:
-        if not self.path.exists():
+    def _read_items(self, source: Path) -> list[tuple[Any, Any]]:
+        if not source.exists():
             return []
         try:
-            if self.path.suffix.lower() == ".csv":
-                return self._read_csv()
-            with self.path.open("r", encoding="utf-8-sig") as fh:
+            if source.suffix.lower() == ".csv":
+                return self._read_csv(source)
+            with source.open("r", encoding="utf-8-sig") as fh:
                 data = json.load(fh)
         except (OSError, json.JSONDecodeError) as exc:
-            logger.error("读取物品索引失败：%s", exc)
+            logger.warning("读取物品索引失败 %s：%s", source.name, exc)
             return []
 
         if isinstance(data, dict):
@@ -127,9 +145,10 @@ class ItemIndex:
             return pairs
         return []
 
-    def _read_csv(self) -> list[tuple[Any, Any]]:
+    @staticmethod
+    def _read_csv(source: Path) -> list[tuple[Any, Any]]:
         pairs: list[tuple[Any, Any]] = []
-        with self.path.open("r", encoding="utf-8-sig", newline="") as fh:
+        with source.open("r", encoding="utf-8-sig", newline="") as fh:
             sample = fh.read(2048)
             fh.seek(0)
             dialect = csv.excel_tab if sample.count("\t") > sample.count(",") else csv.excel
@@ -166,8 +185,8 @@ class ItemIndex:
     def name_of(self, item_id: int) -> str:
         return self.names.get(item_id, f"物品 {item_id}")
 
-    def resolve(self, query: str, limit: int = 5) -> list[tuple[int, str, str]]:
-        """返回 [(item_id, 名称, 命中方式)]，命中方式用于在回复里提示歧义。"""
+    def resolve(self, query: str, limit: int = 8) -> list[tuple[int, str, str]]:
+        """返回 [(item_id, 名称, 命中方式)]；同一名字可能对应多个 ID。"""
         query = (query or "").strip()
         if not query:
             return []
@@ -181,19 +200,27 @@ class ItemIndex:
             return []
 
         key = self._aliases.get(key, key)
-        if key in self._by_name:
-            item_id = self._by_name[key]
-            return [(item_id, self.names[item_id], "exact")]
+        ids = self._by_name.get(key)
+        if ids:
+            return [(i, self.names[i], "exact") for i in ids[:limit]]
 
         if not self._by_name:
             return []
 
-        hits: list[tuple[int, str, str]] = []
+        # 包含匹配：优先名字开头命中的、再按名字短的排，让「泰坦」先出「泰坦合剂」
+        hits: list[tuple[int, int, str, int]] = []
+        for norm, id_list in self._by_name.items():
+            if key in norm:
+                rank = 0 if norm.startswith(key) else 1
+                hits.append((rank, len(norm), norm, id_list[0]))
+        hits.sort()
+        out: list[tuple[int, str, str]] = []
         seen: set[int] = set()
-        for norm, item_id in self._by_name.items():
-            if key in norm and item_id not in seen:
-                seen.add(item_id)
-                hits.append((item_id, self.names[item_id], "fuzzy"))
-                if len(hits) >= limit:
-                    break
-        return hits
+        for _, _, _, item_id in hits:
+            if item_id in seen:
+                continue
+            seen.add(item_id)
+            out.append((item_id, self.names[item_id], "fuzzy"))
+            if len(out) >= limit:
+                break
+        return out
