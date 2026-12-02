@@ -1,0 +1,10 @@
+{
+  "api_key": {
+    "description": "咕咕交易所个人 API 密钥",
+    "type": "string",
+    "secret": true,
+    "default": "",
+    "obvious_hint": true,
+    "hint": "guguah.com 登录后到 /open-api 领取个人密钥。个人版免费，但要求同一账户 24 小时内有扫描被收录。"
+  }
+}

@@ -162,6 +162,10 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
+# 插件运行时数据：行情快照、历史缓存，体积大且与部署环境相关
+cache/
+*.tmp
+
 # pytype static type analyzer
 .pytype/
 

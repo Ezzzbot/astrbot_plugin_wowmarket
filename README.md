@@ -1,14 +1,206 @@
-# astrbot-plugin-helloworld
+# astrbot_plugin_wowmarket
 
-AstrBot 插件模板 / A template plugin for AstrBot plugin feature
+一个 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 插件：查询**魔兽世界无限服**的拍卖行行情。
 
-> [!NOTE]
-> This repo is just a template of [AstrBot](https://github.com/AstrBotDevs/AstrBot) Plugin.
-> 
-> [AstrBot](https://github.com/AstrBotDevs/AstrBot) is an agentic assistant for both personal and group conversations. It can be deployed across dozens of mainstream instant messaging platforms, including QQ, Telegram, Feishu, DingTalk, Slack, LINE, Discord, Matrix, etc. In addition, it provides a reliable and extensible conversational AI infrastructure for individuals, developers, and teams. Whether you need a personal AI companion, an intelligent customer support agent, an automation assistant, or an enterprise knowledge base, AstrBot enables you to quickly build AI applications directly within your existing messaging workflows.
+数据来自 [咕咕交易所开放行情 API](https://www.guguah.com/open-api)（个人免费版），本插件只负责缓存、查表与渲染，不抓取对方网站。
 
-# Supports
+> 使用本插件产生的数据展示，须保留「数据来源：咕咕交易所」标注。
 
-- [AstrBot Repo](https://github.com/AstrBotDevs/AstrBot)
-- [AstrBot Plugin Development Docs (Chinese)](https://docs.astrbot.app/dev/star/plugin-new.html)
-- [AstrBot Plugin Development Docs (English)](https://docs.astrbot.app/en/dev/star/plugin-new.html)
+## 效果
+
+```
+/wow市场 源质锭
+
+【源质锭】#7078  ·  国服 PvP · 联盟
+最低单价  2金68银/件（整组 2金68银 × 1）
+在售      675 件 · 151 单
+挂单总额  1,240金
+24h       ▆▂▂█▂▁▁▄▄▅▅▅▄▄▃▅▅▆▇▄▄▆▂▁
+          低 2金20银 ｜ 高 2金86银 ｜ 均 2金51银 ｜ -3.2%
+采样      10 分钟前（12-02 16:54）
+数据来源：咕咕交易所
+```
+
+折线按小时桶绘制：`▁` 最低、`█` 最高，`·` 表示该小时没有采样。采样不足 3 个点时不画，避免误导。
+
+```
+/wow市场 状态
+
+运行状态 · 魔兽行情
+密钥      已配置
+市场      国服 PvP · 联盟 ｜ 正常
+快照      27362 ｜ 采样 10 分钟前（12-02 16:54）
+24h 走势  刚刚（12-02 17:02） 载入
+物品索引  1,280 条
+缓存      快照 1 份 · 历史 1 份
+今日流量  3.0 MiB / 200 MiB（官方上限 256 MiB）
+数据来源：咕咕交易所
+```
+
+## 指令
+
+| 指令 | 说明 |
+| --- | --- |
+| `/wow市场 <物品名或 ID>` | 最低单价、在售量、挂单数、挂单总额、24 小时折线、采样时间 |
+| `/wow市场 状态` | 当前市场、快照编号与新鲜度、物品索引条数、缓存份数、今日流量 |
+
+别名：`/wow`、`/行情`。
+
+同一用户 3 秒内重复查价会被拦一下，防刷屏；`状态` 不受冷却限制，所有人可用。
+
+> 密钥只存在插件配置里，任何指令都不会回显它的值；`状态` 里那一行只有「已配置 / 未配置」两个词。管理面板的输入框是密码态，客户端对象也做了脱敏字符串化，避免被整体打进日志。
+
+## 安装
+
+```bash
+cd AstrBot/data/plugins
+git clone https://github.com/Ezzzbot/astrbot_plugin_wowmarket.git
+```
+
+安装依赖后在 AstrBot 管理面板启用插件：
+
+```bash
+pip install -r requirements.txt   # 只有 aiohttp，AstrBot 通常已自带
+```
+
+## 配置
+
+插件配置只有一项，在管理面板里填：
+
+| 配置 | 说明 |
+| --- | --- |
+| `api_key` | 咕咕交易所个人密钥。登录 guguah.com → `/open-api` → 领取个人密钥（免费） |
+
+其余参数不对外暴露，需要调整时改 `main.py` 顶部的常量：
+
+| 常量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `PER_MINUTE` | 10 | 每分钟请求上限，官方 12，留余量 |
+| `CONCURRENCY` | 2 | 并发下载路数，官方上限 2 |
+| `WARMUP` | `True` | 后台预热快照，群友查询时零请求 |
+| `WARMUP_INTERVAL` | 300 | 预热间隔（秒），官方建议 5 分钟查一次清单 |
+| `HISTORY_TTL` | 21600 | 24h 历史缓存有效期（秒），默认 6 小时；这份文件 3.6 MiB 且要 40 秒生成 |
+| `COOLDOWN_SECONDS` | 3 | 同一用户查价冷却 |
+| `DAILY_BUDGET_BYTES` | 200 MiB | 自设日流量闸，到量后停下载、回退缓存（官方 256 MiB） |
+| `MARKET_SELECTOR` | 空 | 指定市场，留空自动选最新可用市场 |
+| `ITEM_DB` | `items.json` | 物品名称库路径，相对插件目录 |
+
+## 物品名称库
+
+开放 API 只返回 `item_id`，不返回物品名，所以名字需要自己维护一份。把文件放在插件目录下，**改完无需重启**，下次查询会自动重新载入。
+
+支持三种写法：
+
+```jsonc
+// items.json
+{ "12345": "源质锭", "12346": "魔纹布" }
+```
+
+```jsonc
+// items.json（数组或带 items 包装也行）
+[{ "id": 12345, "name": "源质锭" }]
+```
+
+```csv
+# items.csv（逗号或制表符分隔，带不带表头都行）
+12345,源质锭
+12346,魔纹布
+```
+
+别名表 `aliases.json` 可选，用于让群友的简称也能命中：
+
+```json
+{ "源质锭": ["源质", "源质矿"] }
+```
+
+没有名字库时插件仍可用，只是要按物品 ID 查。
+
+## 工作原理
+
+三层缓存，目标是把请求压到最低。下面的体积与耗时是 2026-12 实测：
+
+| 资源 | 体积（gzip） | 生成耗时 | 刷新策略 |
+| --- | --- | --- | --- |
+| 市场清单 `/markets` | 0.9 KiB | 0.3 秒 | 5 分钟 TTL + `ETag` |
+| 快照 `/snapshots/{id}` | 79 KiB（7160 个物品） | 0.6 秒 | 按 `snapshot_id` 落盘，编号不变就不下 |
+| 历史 `/history/full-24h` | 3.6 MiB | **40–50 秒** | 6 小时一次，只放后台 |
+
+因为历史文件又大又慢，它绝不挂在查询链路上：插件启动后在后台载入，之后每 6 小时刷新。所以**第一次查价可能没有折线**，卡片会写「走势数据首次加载中」，过一分钟再查就有。
+
+按这个策略，每天的流量大约是 24 × 79 KiB + 4 × 3.6 MiB ≈ **16 MiB**，对比 256 MiB 的配额很宽松。
+
+请求量：清单 288 次/天 + 快照约 24 次/天 + 历史 4 次/天，一天三百多次，对比官方 12 次/分钟（720 次/小时）也可以忽略。真正的约束是流量，所以另有 `DAILY_BUDGET_BYTES` 兜底。
+
+历史数据在内存里压缩成 `{item_id: [(小时, 最低单价), ...]}`，7364 个物品 × 24 个桶约占 11 MiB，解析 0.18 秒。
+
+失败时优先保住可用性：
+
+- 快照刷新失败（503、网络错误）→ 回退该市场上一次的解析结果，卡片注明「显示的是本地缓存」，并保留采样时间。
+- 清单刷新失败 → 沿用磁盘里的旧清单。
+- 日流量达到自设上限 → 停止下载大文件，继续用缓存。
+- 拿到旧数据时，超过 6 小时会自动提示「价格可能已经变化」。
+
+## 个人版的硬性门槛
+
+- 密钥只对**最近一次有效扫描所在的地区 + 规则集**下的部落 / 联盟 / 中立三个市场有效。
+- 要求同一账户**最近 24 小时内至少有一次扫描被收录**，否则请求会返回 401。机器人无法代为扫描，需要在游戏内定期上传。
+- 官方配额：12 次/分钟、256 MiB/天、2 路并发、1 个项目 1 把密钥。
+
+## 目录结构
+
+```
+astrbot_plugin_wowmarket/
+├── main.py              # 插件入口：唯一的 /wow市场 指令、预热任务、失败降级
+├── guguah_api.py        # API 客户端：限流、ETag、快照/历史磁盘缓存、流量统计
+├── market_data.py       # 报文解析（按 columns 映射）、铜币换算、折线、文案渲染
+├── item_index.py        # 物品名 → item_id 索引，支持别名与热重载
+├── _conf_schema.json    # 配置表单（只有 api_key）
+├── requirements.txt
+├── metadata.yaml
+├── cache/               # 运行时生成：市场清单、快照、历史
+└── tests/
+    └── test_offline.py  # 离线自检，不联网、不需要 AstrBot
+```
+
+## 自检
+
+改完解析或文案后，先跑离线自检（用假报文 + 打桩的 AstrBot）：
+
+```bash
+python tests/test_offline.py
+```
+
+覆盖查价、按 ID 查、状态、未命中、快照更新失败回退这几种情况。
+
+## 常见问题
+
+**401 / 密钥无效**
+多半是 24 小时内没有扫描被收录，或密钥被重置。到 guguah.com 重新申请，并确认游戏内扫描正常上传。
+
+**查不到物品名**
+名字库为空或没有收录该物品。先用 `/wow市场 <item_id>` 查，把 `id,名称` 补进 `items.csv`，下一条查询就会生效。
+
+**价格和游戏里差很多**
+看卡片上的「采样」时间。快照是玩家扫描驱动的，市场冷清时可能几小时才更新一次。
+
+**24h 那一行没有折线**
+历史文件要 40–50 秒才能生成，插件只在后台载入，不阻塞查价。等一会儿再查就有；`/wow市场 状态` 里能看到「24h 走势」是否已载入。
+
+**显示的是本地缓存**
+说明这一刻没取到新快照，卡片会写明原因（服务器 5xx、流量到顶等）。数据仍然是最近一次有效的，采样时间照常展示。
+
+## 待办
+
+- [ ] 物品名库的批量导入（客户端 Item 表导出，目前 7160 个物品需要自己补名）
+- [ ] 关注列表与降价提醒
+- [ ] 商用版 30 天历史（`/history/30d`）支持
+
+## 参考
+
+- [咕咕交易所开放行情 API](https://www.guguah.com/open-api)
+- [AstrBot 仓库](https://github.com/AstrBotDevs/AstrBot)
+- [插件开发文档](https://docs.astrbot.app/dev/star/plugin-new.html)
+
+## License
+
+见 [LICENSE](LICENSE)。
