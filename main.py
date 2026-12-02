@@ -120,7 +120,7 @@ def _arg_after(text: str, words: tuple[str, ...]) -> str:
     return text.strip()
 
 
-@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.2")
+@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.3")
 class WowMarketPlugin(Star):
     def __init__(self, context: Context, config=None):
         super().__init__(context)

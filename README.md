@@ -28,7 +28,7 @@
 
 图按「物品 + 采样点数 + 小时」缓存在 `cache/charts/`，同一物品十分钟内重复查直接复用，只保留最近 240 张。
 
-没有 Pillow 或机器上没有中文字体时会自动退回一行文字折线（`▆▂▂█▂▁▁▄…`），不影响查价。
+字体不用你操心：`assets/NotoSansSC-subset.otf` 是随插件带的思源黑体子集（1.4 MB，覆盖 GB2312 常用字），所以服务器上没装中文字体也能正常显示「金 / 银 / 现在」。唯一的前提是环境里有 Pillow（AstrBot 自带）；真没有的话会自动退回一行文字折线（`▆▂▂█▂▁▁▄…`），查价不受影响。
 
 ```
 /wow市场 状态
@@ -166,6 +166,9 @@ astrbot_plugin_wowmarket/
 ├── item_index.py        # 物品名 → item_id 索引，内置全量名表 + 用户覆盖 + 别名
 ├── items_default.csv    # 内置名表：22,776 条 ID 与中文名
 ├── chart.py             # Pillow 画 24 小时折线图，失败返回 None 由上层回退
+├── assets/
+│   ├── NotoSansSC-subset.otf  # 内置字体子集（GB2312），图里中文靠它
+│   └── OFL.txt                # 字体许可
 ├── _conf_schema.json    # 配置表单（只有 api_key）
 ├── requirements.txt
 ├── metadata.yaml
@@ -200,7 +203,7 @@ python tests/test_offline.py
 历史文件要 40–50 秒才能生成，插件只在后台载入，不阻塞查价。等一会儿再查就有；`/wow市场 状态` 里能看到「24h 走势」是否已载入。
 
 **查价只有文字，没有折线图**
-说明画图这一步被跳过了：环境里没有 Pillow，或者找不到中文字体。`pip install pillow` 后重启即可；服务器上装个中文字体（如 `fonts-noto-cjk`）图里的标题才会是中文，否则退化成文字折线，数据不受影响。
+说明画图这一步被跳过了：环境里没有 Pillow。`pip install pillow` 后重启即可（AstrBot 官方镜像自带）。字体随插件内置，不用装中文字体。
 
 **显示的是本地缓存**
 说明这一刻没取到新快照，卡片会写明原因（服务器 5xx、流量到顶等）。数据仍然是最近一次有效的，采样时间照常展示。
@@ -221,4 +224,4 @@ python tests/test_offline.py
 
 ## License
 
-见 [LICENSE](LICENSE)。
+见 [LICENSE](LICENSE)。`assets/NotoSansSC-subset.otf` 由 Noto Sans SC 裁剪而来，遵循 SIL Open Font License 1.1，全文见 [assets/OFL.txt](assets/OFL.txt)。

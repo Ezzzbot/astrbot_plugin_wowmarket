@@ -18,6 +18,10 @@ try:  # AstrBot 必定带 Pillow，独立部署时可能没有
 except Exception:  # pragma: no cover - 只在不装 Pillow 的环境触发
     _HAS_PIL = False
 
+# 随插件带的思源黑体子集（GB2312 覆盖，1.4 MB），保证任何机器上中文都能显示，
+# 不用指望服务器装了 fonts-noto-cjk。许可见 assets/OFL.txt。
+_BUNDLED_FONT = Path(__file__).resolve().parent / "assets" / "NotoSansSC-subset.otf"
+
 try:
     from .market_data import fmt_money  # type: ignore
 except ImportError:
@@ -36,8 +40,9 @@ except ImportError:
                 parts.append(f"{copper}铜")
             return "".join(parts)
 
-# 常见中文字体，按优先级找；Windows 与主流 Linux 镜像都覆盖
+# 常见中文字体，按优先级找；内置那份排第一，其余是系统字体兜底
 _CJK_FONTS = (
+    str(_BUNDLED_FONT),
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
