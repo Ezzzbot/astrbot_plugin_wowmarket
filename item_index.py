@@ -185,7 +185,37 @@ class ItemIndex:
     def name_of(self, item_id: int) -> str:
         return self.names.get(item_id, f"物品 {item_id}")
 
-    def resolve(self, query: str, limit: int = 8) -> list[tuple[int, str, str]]:
+    @staticmethod
+    def _score(key: str, name: str) -> tuple[int, int, int] | None:
+        """给候选名字打分，越小越靠前。
+
+        0 名字以关键词开头  → 屠龙 / 屠龙者之盾
+        1 关键词整段出现     → 屠龙 / 诺斯特罗的屠龙技术纲要
+        2 关键词按顺序散落   → 屠龙纲要 / 诺斯特罗的屠龙技术纲要
+
+        第三档专治「少打中间几个字」：群友记不住「诺斯特罗的屠龙技术纲要」，
+        只会打「屠龙纲要」，光靠包含匹配永远命中不了。
+        """
+        if name.startswith(key):
+            return (0, 0, len(name))
+        at = name.find(key)
+        if at >= 0:
+            return (1, at, len(name))
+        if len(key) < 2:
+            return None
+        # 子序列匹配：关键词的字按顺序出现即可，记录跨度有多散
+        pos = -1
+        first = -1
+        for ch in key:
+            pos = name.find(ch, pos + 1)
+            if pos < 0:
+                return None
+            if first < 0:
+                first = pos
+        span = pos - first + 1
+        return (2, span - len(key), len(name))
+
+    def resolve(self, query: str, limit: int = 40) -> list[tuple[int, str, str]]:
         """返回 [(item_id, 名称, 命中方式)]；同一名字可能对应多个 ID。"""
         query = (query or "").strip()
         if not query:
@@ -207,20 +237,23 @@ class ItemIndex:
         if not self._by_name:
             return []
 
-        # 包含匹配：优先名字开头命中的、再按名字短的排，让「泰坦」先出「泰坦合剂」
-        hits: list[tuple[int, int, str, int]] = []
+        raw: list[tuple[tuple[int, int, int], int]] = []
         for norm, id_list in self._by_name.items():
-            if key in norm:
-                rank = 0 if norm.startswith(key) else 1
-                hits.append((rank, len(norm), norm, id_list[0]))
-        hits.sort()
+            score = self._score(key, norm)
+            if score is None:
+                continue
+            for item_id in id_list:
+                raw.append((score, item_id))
+        raw.sort()
+
         out: list[tuple[int, str, str]] = []
         seen: set[int] = set()
-        for _, _, _, item_id in hits:
+        for score, item_id in raw:
             if item_id in seen:
                 continue
             seen.add(item_id)
-            out.append((item_id, self.names[item_id], "fuzzy"))
+            how = ("prefix", "contains", "loose")[score[0]]
+            out.append((item_id, self.names[item_id], how))
             if len(out) >= limit:
                 break
         return out

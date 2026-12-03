@@ -308,6 +308,18 @@ async def run() -> None:
     print("\n--- 带折线图时的文案 ---")
     print(text_with_image)
 
+    # 模糊匹配：群里真实案例——只打「屠龙纲要」，要能命中完整名字
+    from item_index import ItemIndex
+
+    real = ItemIndex(ROOT / "items.csv", default_path=ROOT / "items_default.csv")
+    loose = real.resolve("屠龙纲要")
+    assert loose and loose[0][0] == 18401, loose
+    assert any(i == 18401 for i, _, _ in real.resolve("屠龙")), "屠龙 候选里漏了 18401"
+    assert real.resolve("泰坦合剂")[0][0] == 13510
+    print("\n--- 模糊匹配 ---")
+    for q in ("屠龙纲要", "屠龙", "火抗"):
+        print(q, "->", [(i, n) for i, n, _ in real.resolve(q)][:3])
+
     print("\nOK：解析、折线、指令分发、失败降级都正常")
 
 

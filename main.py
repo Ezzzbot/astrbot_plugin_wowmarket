@@ -120,7 +120,7 @@ def _arg_after(text: str, words: tuple[str, ...]) -> str:
     return text.strip()
 
 
-@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.3")
+@register("wowmarket", "Ezzzbot", "魔兽世界无限拍卖行行情查询（数据来源：咕咕交易所）", "v0.1.4")
 class WowMarketPlugin(Star):
     def __init__(self, context: Context, config=None):
         super().__init__(context)
@@ -290,10 +290,33 @@ class WowMarketPlugin(Star):
         )
         return [], text
 
-    def _ambiguous_text(self, query: str, hits: list[tuple[int, str, str]]) -> str:
-        lines = [f"「{query}」匹配到多个物品，补全名字或直接用 ID："]
+    def _ambiguous_text(
+        self,
+        query: str,
+        hits: list[tuple[int, str, str]],
+        total: int = 0,
+        live: bool = False,
+        show: int = 8,
+    ) -> str:
+        total = total or len(hits)
+        head = (
+            f"「{query}」在售的有 {total} 个，补全名字或直接用 ID："
+            if live
+            else f"「{query}」匹配到 {total} 个物品，补全名字或直接用 ID："
+        )
+        lines = [head]
+        seen: set[str] = set()
+        shown = 0
         for item_id, name, _ in hits:
+            if name in seen:  # 同名的多个版本只列一次
+                continue
+            if shown >= show:
+                break
+            seen.add(name)
             lines.append(f"· {name}（{item_id}）")
+            shown += 1
+        if total > shown:
+            lines.append(f"…… 共 {total} 个，多打两个字会准很多")
         return "\n".join(lines)
 
     @staticmethod
@@ -384,7 +407,10 @@ class WowMarketPlugin(Star):
                 if len(live) == 1:
                     item_id, name = live[0][0], live[0][1]
                 else:
-                    yield event.plain_result(self._ambiguous_text(arg, live or hits))
+                    pool = live or hits
+                    yield event.plain_result(
+                        self._ambiguous_text(arg, pool, total=len(pool), live=bool(live))
+                    )
                     return
 
             quote = view["items"].get(item_id)
